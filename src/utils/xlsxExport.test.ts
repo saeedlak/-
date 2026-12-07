@@ -393,7 +393,7 @@ test('buildManualSalaryImportModelXlsx exports 4-column model and round-trips cl
   assert.equal(reimported2.matchedRows[1].unitType, 'فضای مجازی');
 });
 
-test('buildEmployeesXlsx exports exact 21 RTL employee profile columns in required order with no totals row', async () => {
+test('buildEmployeesXlsx exports exact 22 RTL employee profile columns in required order with no totals row', async () => {
   const { buildEmployeesXlsx } = await import('./xlsxExport');
   const bytes = buildEmployeesXlsx(INITIAL_SEED_STATE.employees);
   const entries = parseZipEntryNamesAndBodies(bytes);
@@ -418,6 +418,7 @@ test('buildEmployeesXlsx exports exact 21 RTL employee profile columns in requir
     'کد پستی',
     'تلفن منزل',
     'تلفن همراه',
+    'نام بانک',
     'شماره حساب',
     'محل خدمت',
     'مرکز محل خدمت',
@@ -438,12 +439,13 @@ test('buildEmployeesXlsx exports exact 21 RTL employee profile columns in requir
   assert.equal(parsed[1][8], 'متاهل');
   assert.equal(parsed[1][9], String(INITIAL_SEED_STATE.employees[0].childrenCount));
   assert.equal(parsed[1][11], INITIAL_SEED_STATE.employees[0].birthPlace);
-  assert.equal(parsed[1][18], INITIAL_SEED_STATE.employees[0].serviceProvince);
-  assert.equal(parsed[1][19], INITIAL_SEED_STATE.employees[0].jobTitle);
-  assert.equal(parsed[2][20], 'ماده ۲۸');
+  assert.equal(parsed[1][16], INITIAL_SEED_STATE.employees[0].bankName);
+  assert.equal(parsed[1][19], INITIAL_SEED_STATE.employees[0].serviceProvince);
+  assert.equal(parsed[1][20], INITIAL_SEED_STATE.employees[0].jobTitle);
+  assert.equal(parsed[2][21], 'ماده ۲۸');
 });
 
-test('buildCustomEmployeesXlsx exports any selected subset/order of columns including exact 11-column requested input sheet with نوع قرارداد', async () => {
+test('buildCustomEmployeesXlsx exports any selected subset/order of columns including exact 12-column requested input sheet with نوع قرارداد', async () => {
   const {
     buildCustomEmployeesXlsx,
     EMPLOYEE_INPUT_EXPORT_FIELD_KEYS,
@@ -475,6 +477,7 @@ test('buildCustomEmployeesXlsx exports any selected subset/order of columns incl
     'تاریخ تولد',
     'محل تولد',
     'تلفن همراه',
+    'نام بانک',
     'شماره حساب',
     'محل خدمت',
     'مرکز محل خدمت',
@@ -485,8 +488,8 @@ test('buildCustomEmployeesXlsx exports any selected subset/order of columns incl
   assert.equal(parsed11[1][1], 'نیما');
   assert.equal(parsed11[1][2], 'نوری');
   assert.equal(parsed11[1][5], 'رشت');
-  assert.equal(parsed11[1][9], 'گیلان');
-  assert.equal(parsed11[1][10], 'ماده ۲۸');
+  assert.equal(parsed11[1][10], 'گیلان');
+  assert.equal(parsed11[1][11], 'ماده ۲۸');
 
   const customBytes = buildCustomEmployeesXlsx(
     [noCodeEmp],

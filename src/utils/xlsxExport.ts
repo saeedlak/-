@@ -7,7 +7,7 @@ import type {
   PayrollReport,
   PayrollSettings,
 } from '../types/payroll';
-import type { ParametricTableData } from './parametricReport';
+import type { ParametricTableColumn, ParametricTableData } from './parametricReport';
 import {
   OVERTIME_BASE_MODE_LABELS,
   SALARY_CALCULATION_MODE_SHORT_LABELS,
@@ -27,6 +27,7 @@ import {
   resolveEmployeeContractBaseSalary,
   resolveEmployeeDecreeWorkDayRate,
   resolveEmployeeNameParts,
+  resolveEmployeeSeniority,
   resolveManualSalaryUnitType,
   splitPersianFullName,
   sumCustomTierAmounts,
@@ -1830,6 +1831,7 @@ export const EMPLOYEE_INPUT_EXPORT_FIELD_KEYS: ReadonlyArray<EmployeeExportField
   'birthDate',
   'birthPlace',
   'mobileNumber',
+  'bankName',
   'bankAccount',
   'workLocation',
   'serviceProvince',
@@ -2178,6 +2180,7 @@ export const EMPLOYEE_FULL_EXPORT_FIELD_KEYS: ReadonlyArray<EmployeeExportFieldK
   'postalCode',
   'homePhone',
   'mobileNumber',
+  'bankName',
   'bankAccount',
   'workLocation',
   'serviceProvince',
@@ -2322,6 +2325,152 @@ export function downloadEmployeesXlsx(
       sheetName: 'Employees',
     }
   );
+}
+
+/** ستون‌های خروجی/ورودی اکسل احکام استخدامی (احکام دستی). */
+export const DECREE_EXPORT_HEADERS = [
+  'شماره کارمندی',
+  'نام و نام خانوادگی',
+  'مبلغ',
+  'محاسبه حقوق روزانه',
+  'سنوات',
+  'محاسبه مبنای کارکرد',
+] as const;
+
+export interface DecreeExportFigures {
+  /** حقوق پایه ماهانه (مبلغ حکم) */
+  base: number;
+  /** پایه سنوات روزانه */
+  dailySeniority: number;
+  /** محاسبه حقوق روزانه مؤثر (دستی در صورت ثبت، وگرنه خودکار) */
+  dailyPay: number;
+  /** محاسبه مبنای محاسبه کارکرد مؤثر (دستی در صورت ثبت، وگرنه خودکار) */
+  workBasis: number;
+}
+
+/**
+ * مقادیر نمایش‌داده‌شده در جدول احکام استخدامی را برای خروجی اکسل محاسبه می‌کند؛
+ * همان منطقی که صفحه احکام برای رندر سلول‌ها استفاده می‌کند.
+ */
+export function resolveDecreeExportFigures(
+  emp: Employee,
+  periodDays = 30
+): DecreeExportFigures {
+  const safeDays = Math.max(1, Math.round(Number(periodDays) || 30));
+  const base = Math.max(0, Math.round(resolveEmployeeContractBaseSalary(emp)));
+  const dailySeniority = Math.max(
+    0,
+    Math.round(
+      resolveEmployeeSeniority({ ...emp, decreeRegistered: true }, safeDays)
+        .dailySeniority
+    )
+  );
+  const info = resolveEmployeeDecreeWorkDayRate(
+    {
+      baseMonthlySalary: base,
+      contractBaseSalary: base,
+      dailySeniority,
+      seniorityAllowance: dailySeniority * safeDays,
+      dailyFee: Math.max(0, Math.round(Number(emp.dailyFee) || 0)),
+      manualOneDayPay: Math.max(0, Math.round(Number(emp.manualOneDayPay) || 0)),
+      employmentType: emp.employmentType,
+      decreeRegistered: true,
+    },
+    safeDays
+  );
+  return {
+    base,
+    dailySeniority,
+    dailyPay: Math.round(info.oneDayRate),
+    workBasis: Math.round(info.calculatedOneDayRate),
+  };
+}
+
+/**
+ * خروجی اکسل احکام استخدامی (احکام دستی):
+ * شماره کارمندی | نام و نام خانوادگی | مبلغ | محاسبه حقوق روزانه | سنوات | محاسبه مبنای کارکرد
+ * سازگار با importDecreesFromRows برای رَوند کامل ورود/خروجی.
+ */
+export function buildDecreesXlsx(
+  employees: ReadonlyArray<Employee>,
+  periodDays = 30,
+  options: { includeRowIndex?: boolean; sheetName?: string } = {}
+): Uint8Array {
+  const safeDays = Math.max(1, Math.round(Number(periodDays) || 30));
+  const activeEmployees = employees.filter((emp) => emp.isActive);
+  const includeRowIndex = Boolean(options.includeRowIndex);
+
+  const columns: ParametricTableColumn[] = [];
+  if (includeRowIndex) {
+    columns.push({
+      key: '__rowIndex',
+      header: 'ردیف',
+      format: 'number',
+      summable: false,
+    });
+  }
+  columns.push(
+    { key: 'personnelCode', header: DECREE_EXPORT_HEADERS[0], format: 'code', summable: false },
+    { key: 'fullName', header: DECREE_EXPORT_HEADERS[1], format: 'text', summable: false },
+    { key: 'amount', header: DECREE_EXPORT_HEADERS[2], format: 'money', summable: true },
+    { key: 'dailyPay', header: DECREE_EXPORT_HEADERS[3], format: 'money', summable: true },
+    { key: 'seniority', header: DECREE_EXPORT_HEADERS[4], format: 'money', summable: true },
+    { key: 'workBasis', header: DECREE_EXPORT_HEADERS[5], format: 'money', summable: true }
+  );
+
+  const rows = activeEmployees.map((emp, idx) => {
+    const figures = resolveDecreeExportFigures(emp, safeDays);
+    const cells: Array<string | number> = [];
+    if (includeRowIndex) {
+      cells.push(idx + 1);
+    }
+    cells.push(
+      toEnglishDigits((emp.personnelCode ?? '').trim()),
+      emp.fullName,
+      figures.base,
+      figures.dailyPay,
+      figures.dailySeniority,
+      figures.workBasis
+    );
+    return { employeeId: emp.id, cells };
+  });
+
+  const totalsRow: Array<string | number> | null =
+    rows.length > 0
+      ? columns.map((col, idx) => {
+          if (idx === 0) return 'جمع کل';
+          if (idx === 1) return `${toPersianDigits(rows.length)} کارمند`;
+          if (!col.summable) return '';
+          return rows.reduce(
+            (sum, r) =>
+              sum + (typeof r.cells[idx] === 'number' ? (r.cells[idx] as number) : 0),
+            0
+          );
+        })
+      : null;
+
+  return buildParametricXlsx(
+    { columns, rows, totalsRow },
+    {
+      sheetDirection: 'rtl',
+      cellAlignment: 'right',
+      includeHeaderRow: true,
+      sheetName: options.sheetName || 'Decrees',
+    }
+  );
+}
+
+export function downloadDecreesXlsx(
+  employees: ReadonlyArray<Employee>,
+  periodDays: number,
+  filename: string,
+  options: { includeRowIndex?: boolean } = {}
+): void {
+  const bytes = buildDecreesXlsx(employees, periodDays, {
+    includeRowIndex: options.includeRowIndex ?? true,
+    sheetName: 'Decrees',
+  });
+  triggerXlsxDownload(bytes, filename);
 }
 
 export interface FinalPaymentExportRow {

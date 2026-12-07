@@ -1,13 +1,15 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Clock,
+  FileSpreadsheet,
   FileText,
   History,
   Lock,
   RotateCcw,
   Save,
   Search,
+  Upload,
   UserX,
   X,
 } from 'lucide-react';
@@ -44,6 +46,8 @@ import {
 } from '../utils/payroll';
 import { extractEmployeeDepartments } from '../utils/manualSalaryFilter';
 import { filterEmployees } from '../utils/employeeFilter';
+import { downloadDecreesXlsx } from '../utils/xlsxExport';
+import { importDecreesFromRows, parseSpreadsheetFile } from '../utils/xlsxImport';
 import { CollapsibleCard } from './CollapsibleCard';
 import { ContractDepartmentChecklist } from './ContractDepartmentChecklist';
 
@@ -216,6 +220,11 @@ export const EmploymentDecreesPage: React.FC<EmploymentDecreesPageProps> = ({
   );
   const [drafts, setDrafts] = useState<Record<string, DecreeDraft>>({});
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [excelNotice, setExcelNotice] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const decreeExcelInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setSelectedDepartments((prev) => {
@@ -510,6 +519,86 @@ export const EmploymentDecreesPage: React.FC<EmploymentDecreesPageProps> = ({
     setSaveNotice(null);
   };
 
+  const showExcelNotice = (notice: {
+    type: 'success' | 'error';
+    message: string;
+  }) => {
+    setExcelNotice(notice);
+    window.setTimeout(() => setExcelNotice(null), 6000);
+  };
+
+  const handleExportDecreesExcel = () => {
+    if (employees.length === 0) return;
+    downloadDecreesXlsx(employees, periodDays, `decrees-${periodKey}.xlsx`, {
+      includeRowIndex: true,
+    });
+  };
+
+  const handleImportDecreesExcel = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !canManageEmployees) return;
+    try {
+      const rows = await parseSpreadsheetFile(file);
+      const res = importDecreesFromRows(rows, employees, periodDays);
+      if (res.updates.length === 0) {
+        showExcelNotice({
+          type: 'error',
+          message:
+            'هیچ ردیف مطابقی (شماره کارمندی یا نام و نام خانوادگی) با سرستون‌های احکام در فایل یافت نشد.',
+        });
+        return;
+      }
+      const updates: EmploymentDecreeUpdate[] = [];
+      for (const u of res.updates) {
+        const emp = employees.find((x) => x.id === u.employeeId);
+        if (!emp) continue;
+        const draft = drafts[emp.id] ?? buildDraftFromEmployee(emp, periodDays);
+        updates.push({
+          employeeId: u.employeeId,
+          baseMonthlySalary: u.baseMonthlySalary,
+          dailySeniority: u.dailySeniority,
+          seniorityAllowance: u.seniorityAllowance,
+          dailyFee: u.dailyFee,
+          manualOneDayPay: u.manualOneDayPay,
+          overtimeCalculationBase: draft.overtimeBaseMode,
+          customOvertimeBase:
+            draft.overtimeBaseMode === 'custom'
+              ? Math.max(0, parseNumericInput(draft.customOvertimeText))
+              : 0,
+          insuranceBaseCap: Math.max(0, parseNumericInput(draft.insuranceCapText)),
+          salaryCalculationMode: draft.salaryMode,
+          allowanceFlags: { ...draft.allowanceFlags },
+        });
+      }
+      if (updates.length === 0) {
+        showExcelNotice({
+          type: 'error',
+          message: 'ردیف مطابقی برای بروزرسانی احکام یافت نشد.',
+        });
+        return;
+      }
+      onBatchSaveDecrees(updates);
+      const skippedPart =
+        res.notFoundNames.length > 0
+          ? ` · ${toPersianDigits(res.notFoundNames.length)} ردیف بدون تطبیق نادیده گرفته شد`
+          : '';
+      showExcelNotice({
+        type: 'success',
+        message: `اطلاعات احکام ${toPersianDigits(
+          updates.length
+        )} کارمند از فایل اکسل وارد و اعمال شد${skippedPart}.`,
+      });
+    } catch {
+      showExcelNotice({
+        type: 'error',
+        message: 'خطا در خواندن فایل اکسل (.xlsx یا .csv).',
+      });
+    }
+  };
+
   const selectedDraft = selectedEmployee
     ? drafts[selectedEmployee.id] ??
       buildDraftFromEmployee(selectedEmployee, periodDays)
@@ -651,6 +740,27 @@ export const EmploymentDecreesPage: React.FC<EmploymentDecreesPageProps> = ({
         </div>
       )}
 
+      {excelNotice && (
+        <div
+          role="status"
+          className={`px-4 py-2.5 text-xs rounded-md border flex items-center justify-between gap-2 ${
+            excelNotice.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-rose-50 border-rose-200 text-rose-800'
+          }`}
+        >
+          <span>{excelNotice.message}</span>
+          <button
+            type="button"
+            onClick={() => setExcelNotice(null)}
+            aria-label="بستن اعلان اکسل"
+            className="p-0.5 hover:opacity-75"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
       {/* CARD 1: جدول احکام استخدامی */}
       <CollapsibleCard
         id="employment-decrees-table-card"
@@ -669,6 +779,37 @@ export const EmploymentDecreesPage: React.FC<EmploymentDecreesPageProps> = ({
         }
         headerActions={
           <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={decreeExcelInputRef}
+              type="file"
+              accept=".xlsx,.csv,.tsv"
+              onChange={handleImportDecreesExcel}
+              className="hidden"
+              aria-label="فایل اکسل ورود احکام استخدامی"
+            />
+            <button
+              type="button"
+              disabled={employees.length === 0}
+              onClick={handleExportDecreesExcel}
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-45 disabled:cursor-not-allowed rounded-md transition-colors whitespace-nowrap shrink-0"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>خروجی اکسل احکام</span>
+            </button>
+            <button
+              type="button"
+              disabled={!canManageEmployees}
+              onClick={() => decreeExcelInputRef.current?.click()}
+              title={
+                canManageEmployees
+                  ? 'ورود اطلاعات احکام از فایل اکسل (شماره کارمندی، نام، مبلغ، محاسبه حقوق روزانه، سنوات، محاسبه مبنای کارکرد)'
+                  : 'برای ورود اکسل به دسترسی «مدیریت مشخصات کارمندان» و دوره باز نیاز است'
+              }
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-teal-900 bg-teal-50 hover:bg-teal-100 border border-teal-200 disabled:opacity-45 disabled:cursor-not-allowed rounded-md transition-colors whitespace-nowrap shrink-0"
+            >
+              <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>ورود اکسل احکام</span>
+            </button>
             {dirtyEmployeeIds.length > 0 && (
               <button
                 type="button"
@@ -781,9 +922,6 @@ export const EmploymentDecreesPage: React.FC<EmploymentDecreesPageProps> = ({
                   </th>
                   <th className="py-2 px-1.5 font-medium whitespace-nowrap">
                     مبنای اضافه‌کار
-                  </th>
-                  <th className="py-2 px-1.5 font-medium leading-snug">
-                    جمع حکم ماهانه
                   </th>
                   <th className="py-2 px-1.5 font-medium whitespace-nowrap">
                     عملیات (ثبت / عدم ثبت)
@@ -1063,21 +1201,6 @@ export const EmploymentDecreesPage: React.FC<EmploymentDecreesPageProps> = ({
                             )}
                             <div className="mt-0.5 text-[10px] text-slate-500 font-mono-num tabular-nums whitespace-nowrap">
                               اضافه‌کار: {formatMoney(overtimeHourly)} {currency}
-                            </div>
-                          </td>
-
-                          {/* Monthly Decree Total */}
-                          <td className="py-2 px-1.5 font-mono-num tabular-nums whitespace-nowrap">
-                            <div className="font-semibold text-slate-900">
-                              {formatMoney(
-                                dailyInfo.isManualOneDayPay || dailyInfo.isCustomDailyFee
-                                  ? dailyInfo.oneDayRate * periodDays
-                                  : baseNum
-                              )}{' '}
-                              {currency}
-                            </div>
-                            <div className="text-[10px] text-slate-500 mt-0.5">
-                              حقوق روزانه: {formatMoney(dailyInfo.oneDayRate)}
                             </div>
                           </td>
 

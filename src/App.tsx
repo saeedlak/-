@@ -857,6 +857,17 @@ export default function App() {
     }));
   };
 
+  const handleDeleteAllEmployees = () => {
+    if (!isAdmin || isCurrentPeriodLocked) return;
+    setAppState((prev) => ({
+      ...prev,
+      employees: [],
+      timesheets: [],
+      loans: [],
+      manualPayments: [],
+    }));
+  };
+
   const handleUpsertTimesheet = (timesheet: MonthlyTimesheet) => {
     if (!canTimesheet || isCurrentPeriodLocked) return;
     setAppState((prev) => {
@@ -1843,6 +1854,7 @@ export default function App() {
               onUpdateEmployee={handleUpdateEmployee}
               onToggleActive={handleToggleEmployeeActive}
               onDeleteEmployee={handleDeleteEmployee}
+              onDeleteAllEmployees={handleDeleteAllEmployees}
               onImportEmployeesBatch={handleImportEmployeesBatch}
             />
           )}

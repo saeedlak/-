@@ -20,7 +20,10 @@ import {
   formatPeriodKey,
   normalizeCustomTierAmounts,
   normalizeManualSalaries,
+  resolveEmployeeContractBaseSalary,
+  resolveEmployeeDecreeWorkDayRate,
   resolveEmployeeNameParts,
+  resolveEmployeeSeniority,
   splitPersianFullName,
   sumCustomTierAmounts,
   sumManualSalaries,
@@ -2541,5 +2544,205 @@ export function importPayslipsFromRows(
     timesheetUpdatedCount: totalTsUpdated,
     skippedCount: totalSkipped,
   };
+}
+
+export interface DecreeImportUpdate {
+  employeeId: string;
+  baseMonthlySalary: number;
+  dailySeniority: number;
+  seniorityAllowance: number;
+  dailyFee: number;
+  manualOneDayPay: number;
+}
+
+export interface DecreeExcelImportResult {
+  updates: DecreeImportUpdate[];
+  matchedCount: number;
+  skippedRowCount: number;
+  notFoundNames: string[];
+}
+
+/**
+ * ورود اطلاعات احکام استخدامی (احکام دستی) از فایل اکسل با ساختار خروجی:
+ * شماره کارمندی | نام و نام خانوادگی | مبلغ | محاسبه حقوق روزانه | سنوات | محاسبه مبنای کارکرد
+ *
+ * منطق:
+ * - تطبیق با شماره کارمندی و در نبود آن با نام و نام خانوادگی (فقط پرسنل فعال).
+ * - «مبلغ» (حقوق پایه ماهانه) در صورت عدد بزرگ‌تر از صفر اعمال می‌شود.
+ * - سلول خالی = حفظ مقدار فعلی کارمند.
+ * - اگر «محاسبه حقوق روزانه» یا «محاسبه مبنای کارکرد» برابر مقدار خودکار محاسبه‌شده باشد،
+ *   حالت دستی پاک می‌شود تا رَوند ورود/خروجی بدون تغییر معنا حفظ شود.
+ */
+export function importDecreesFromRows(
+  rows: ReadonlyArray<ReadonlyArray<string>>,
+  employees: ReadonlyArray<Employee>,
+  periodDays = 30
+): DecreeExcelImportResult {
+  const safeDays = Math.max(1, Math.round(Number(periodDays) || 30));
+  const activeEmployees = employees.filter((emp) => emp.isActive);
+
+  const normalizeName = (raw: string | undefined): string =>
+    normalizeHeaderText(raw ?? '').replace(/\s+/g, ' ').trim();
+
+  const byCode = new Map<string, Employee>();
+  const byName = new Map<string, Employee>();
+  for (const emp of activeEmployees) {
+    const codeKey = normalizeIdentityKey(emp.personnelCode);
+    if (codeKey && !byCode.has(codeKey)) byCode.set(codeKey, emp);
+    const nameKey = normalizeName(emp.fullName);
+    if (nameKey && !byName.has(nameKey)) byName.set(nameKey, emp);
+  }
+
+  const headerRow = (rows[0] ?? []).map((cell) => normalizeHeaderText(cell));
+  const findCol = (predicate: (header: string) => boolean): number =>
+    headerRow.findIndex(predicate);
+  const codeCol = findCol(
+    (h) => h.includes('شماره کارمندی') || h.includes('کد پرسنلی') || h === 'کد'
+  );
+  const nameCol = findCol(
+    (h) =>
+      h.includes('نام و نام خانوادگی') || h.includes('نام خانوادگی') || h === 'نام'
+  );
+  const amountCol = findCol(
+    (h) =>
+      h.includes('مبلغ') &&
+      !h.includes('روزانه') &&
+      !h.includes('سنوات') &&
+      !h.includes('کارکرد')
+  );
+  const dailyPayCol = findCol((h) => h.includes('روزانه') && h.includes('حقوق'));
+  const seniorityCol = findCol((h) => h.includes('سنوات'));
+  const workBasisCol = findCol((h) => h.includes('کارکرد') && !h.includes('اضافه'));
+
+  const result: DecreeExcelImportResult = {
+    updates: [],
+    matchedCount: 0,
+    skippedRowCount: 0,
+    notFoundNames: [],
+  };
+
+  const anyHeaderFound =
+    codeCol >= 0 ||
+    nameCol >= 0 ||
+    amountCol >= 0 ||
+    dailyPayCol >= 0 ||
+    seniorityCol >= 0 ||
+    workBasisCol >= 0;
+  if (!anyHeaderFound) {
+    return result;
+  }
+
+  // سلول خالی = -1 یعنی مقدار فعلی کارمند حفظ شود.
+  const readOptionalNumber = (row: ReadonlyArray<string>, idx: number): number => {
+    if (idx < 0) return -1;
+    const text = (row[idx] ?? '').trim();
+    if (!text) return -1;
+    return parseExcelNumber(text);
+  };
+
+  const updatesById = new Map<string, DecreeImportUpdate>();
+
+  for (let r = 1; r < rows.length; r += 1) {
+    const row = rows[r];
+    if (!row || row.every((cell) => !(cell ?? '').trim())) continue;
+
+    const codeVal = codeCol >= 0 ? normalizeIdentityKey(row[codeCol]) : '';
+    const nameVal = nameCol >= 0 ? normalizeName(row[nameCol]) : '';
+    let matched: Employee | undefined;
+    if (codeVal) matched = byCode.get(codeVal);
+    if (!matched && nameVal) matched = byName.get(nameVal);
+    if (!matched) {
+      result.skippedRowCount += 1;
+      const label = nameVal || codeVal || toEnglishDigits((row[0] ?? '').trim());
+      if (label) result.notFoundNames.push(label);
+      continue;
+    }
+
+    const amountVal = readOptionalNumber(row, amountCol);
+    const seniorityRaw = readOptionalNumber(row, seniorityCol);
+    const feeRaw = readOptionalNumber(row, workBasisCol);
+    const payRaw = readOptionalNumber(row, dailyPayCol);
+
+    const currentSeniority = Math.max(
+      0,
+      Math.round(
+        resolveEmployeeSeniority(
+          { ...matched, decreeRegistered: true },
+          safeDays
+        ).dailySeniority
+      )
+    );
+    const seniority =
+      seniorityRaw >= 0 ? Math.round(seniorityRaw) : currentSeniority;
+    const base =
+      amountVal > 0
+        ? Math.round(amountVal)
+        : Math.max(0, Math.round(resolveEmployeeContractBaseSalary(matched)));
+
+    // مرجع خودکار (بدون مبلغ دستی و بدون مبنای کارکرد دستی) برای تشخیص دستی/خودکار.
+    const autoInfo = resolveEmployeeDecreeWorkDayRate(
+      {
+        baseMonthlySalary: base,
+        contractBaseSalary: base,
+        dailySeniority: seniority,
+        seniorityAllowance: seniority * safeDays,
+        dailyFee: 0,
+        manualOneDayPay: 0,
+        employmentType: matched.employmentType,
+        decreeRegistered: true,
+      },
+      safeDays
+    );
+    const autoDailyFee = Math.round(autoInfo.autoDailyFee);
+
+    let dailyFee: number;
+    if (feeRaw < 0) {
+      dailyFee = Math.max(0, Math.round(Number(matched.dailyFee) || 0));
+    } else if (Math.round(feeRaw) === autoDailyFee) {
+      dailyFee = 0;
+    } else {
+      dailyFee = Math.round(feeRaw);
+    }
+
+    const payBaseline = resolveEmployeeDecreeWorkDayRate(
+      {
+        baseMonthlySalary: base,
+        contractBaseSalary: base,
+        dailySeniority: seniority,
+        seniorityAllowance: seniority * safeDays,
+        dailyFee,
+        manualOneDayPay: 0,
+        employmentType: matched.employmentType,
+        decreeRegistered: true,
+      },
+      safeDays
+    );
+    const baselineDailyPay = Math.round(payBaseline.calculatedOneDayRate);
+
+    let manualOneDayPay: number;
+    if (payRaw < 0) {
+      manualOneDayPay = Math.max(
+        0,
+        Math.round(Number(matched.manualOneDayPay) || 0)
+      );
+    } else if (Math.round(payRaw) === baselineDailyPay) {
+      manualOneDayPay = 0;
+    } else {
+      manualOneDayPay = Math.round(payRaw);
+    }
+
+    updatesById.set(matched.id, {
+      employeeId: matched.id,
+      baseMonthlySalary: base,
+      dailySeniority: seniority,
+      seniorityAllowance: seniority * safeDays,
+      dailyFee,
+      manualOneDayPay,
+    });
+  }
+
+  result.updates = Array.from(updatesById.values());
+  result.matchedCount = result.updates.length;
+  return result;
 }
 

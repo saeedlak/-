@@ -101,6 +101,7 @@ interface EmployeesPageProps {
   onUpdateEmployee: (emp: Employee) => void;
   onToggleActive: (id: string) => void;
   onDeleteEmployee?: (id: string) => void;
+  onDeleteAllEmployees?: () => void;
   onImportEmployeesBatch?: (nextEmployees: Employee[]) => void;
 }
 
@@ -336,6 +337,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({
   onUpdateEmployee,
   onToggleActive,
   onDeleteEmployee,
+  onDeleteAllEmployees,
   onImportEmployeesBatch,
 }) => {
   const departments = useMemo(
@@ -345,6 +347,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({
 
   const [pendingDeleteEmployee, setPendingDeleteEmployee] =
     useState<Employee | null>(null);
+  const [pendingDeleteAll, setPendingDeleteAll] = useState(false);
   const [deleteToast, setDeleteToast] = useState<string | null>(null);
   const [excelImportStatus, setExcelImportStatus] = useState<{
     type: 'success' | 'error';
@@ -1098,7 +1101,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({
                   onClick={() => setCustomExportKeys([...EMPLOYEE_INPUT_EXPORT_FIELD_KEYS])}
                   className="px-2.5 py-1 text-[11px] font-medium bg-amber-50 text-amber-900 hover:bg-amber-100 border border-amber-300 rounded transition-colors"
                 >
-                  قالب ۱۱ ستون ورودی
+                  قالب ۱۲ ستون ورودی
                 </button>
                 <button
                   type="button"
@@ -1346,6 +1349,32 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({
           </div>
         )}
       </div>
+
+      {/* منطقه خطر: حذف کلی پرسنل — فقط مدیر سیستم */}
+      {isAdmin && onDeleteAllEmployees && employees.length > 0 && (
+        <div className="bg-rose-50 border border-rose-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h3 className="text-xs font-bold text-rose-900">
+              حذف کلی پرسنل (فقط مدیر سیستم)
+            </h3>
+            <p className="text-[11px] text-rose-700/90 mt-0.5 leading-5">
+              با این عمل همه پرسنل به‌همراه کارکردها، وام‌ها و پرداخت‌های دستی
+              آن‌ها حذف می‌شوند و قابل بازگشت نیستند؛ سپس می‌توانید فایل اکسل
+              جدید را وارد کنید.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setPendingDeleteAll(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-rose-700 hover:bg-rose-800 border border-rose-800 rounded-md transition-colors whitespace-nowrap shrink-0"
+          >
+            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>
+              حذف کلی پرسنل ({toPersianDigits(employees.length)} نفر)
+            </span>
+          </button>
+        </div>
+      )}
 
       {excelImportStatus && (
         <div
@@ -4103,6 +4132,82 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({
               >
                 <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>تایید و حذف کارمند</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pendingDeleteAll && isAdmin && onDeleteAllEmployees && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-all-dialog-title"
+        >
+          <div className="bg-white border border-rose-300 rounded-lg w-full max-w-md shadow-xl overflow-hidden">
+            <div className="px-5 py-3.5 bg-rose-50 border-b border-rose-200 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-rose-900">
+                <AlertTriangle
+                  className="w-4 h-4 text-rose-700 shrink-0"
+                  aria-hidden="true"
+                />
+                <h3 id="delete-all-dialog-title" className="text-sm font-bold">
+                  تایید حذف کلی همه پرسنل (مدیر سیستم)
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingDeleteAll(false)}
+                aria-label="بستن پنجره تایید حذف کلی"
+                className="p-1 text-rose-700 hover:text-rose-950 rounded"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 text-xs text-slate-700 leading-6">
+              <p>
+                آیا از حذف{' '}
+                <strong className="text-slate-900">
+                  همه {toPersianDigits(employees.length)} پرسنل
+                </strong>{' '}
+                و تمام سوابق مرتبط اطمینان دارید؟
+              </p>
+              <p className="text-rose-800 bg-rose-50/70 border border-rose-200 rounded px-3 py-2">
+                با تایید، پرونده همه کارمندان، کارکردهای ثبت‌شده، وام‌ها و
+                ردیف‌های پرداخت دستی برای همه دوره‌ها حذف خواهند شد و قابل
+                بازگشت نیستند. (در صورت نیاز، قبل از حذف از داده‌ها خروجی
+                بگیرید.)
+              </p>
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteAll(false)}
+                className="px-3.5 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-md transition-colors"
+              >
+                انصراف
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const count = employees.length;
+                  onDeleteAllEmployees();
+                  setPendingDeleteAll(false);
+                  setIsModalOpen(false);
+                  setDeleteToast(
+                    `همه پرسنل (${toPersianDigits(
+                      count
+                    )} نفر) توسط مدیر سیستم حذف شدند.`
+                  );
+                  window.setTimeout(() => setDeleteToast(null), 4000);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-rose-700 hover:bg-rose-800 rounded-md transition-colors"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>تایید و حذف همه پرسنل</span>
               </button>
             </div>
           </div>

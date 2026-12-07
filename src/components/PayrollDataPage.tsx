@@ -342,14 +342,14 @@ export const PayrollDataPage: React.FC<PayrollDataPageProps> = ({
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-600">
                       <th className="py-2.5 px-2 whitespace-nowrap">کارمند / پایه و سنوات</th>
+                      <th className="py-2.5 px-1 whitespace-nowrap">کارکرد</th>
+                      <th className="py-2.5 px-1.5 whitespace-nowrap">اضافه‌کار (ساعت / مبلغ)</th>
                       <th className="py-2.5 px-1.5 whitespace-nowrap">
                         مبلغ حقوق / روش
                       </th>
-                      <th className="py-2.5 px-1 whitespace-nowrap">کارکرد</th>
                       <th className="py-2.5 px-1 whitespace-nowrap">غیبت</th>
                       <th className="py-2.5 px-1.5 whitespace-nowrap">کارکرد روزانه (مبلغ)</th>
                       <th className="py-2.5 px-1.5 whitespace-nowrap">مزایای کارکرد (عائله/فرزند/...)</th>
-                      <th className="py-2.5 px-1.5 whitespace-nowrap">اضافه‌کار (ساعت / مبلغ)</th>
                       <th className="py-2.5 px-1 whitespace-nowrap">شیفت روز</th>
                       <th className="py-2.5 px-1 whitespace-nowrap">پاداش</th>
                       <th className="py-2.5 px-1 whitespace-nowrap">مساعده</th>
@@ -462,6 +462,80 @@ export const PayrollDataPage: React.FC<PayrollDataPageProps> = ({
                             </div>
                           </td>
 
+                          <td className="py-2 px-1 whitespace-nowrap">
+                            <input
+                              type="number"
+                              min={0}
+                              max={
+                                isSpecialContract && specialWork?.hasValidCalculation
+                                  ? Math.max(99, specialWork.roundedWorkingDays)
+                                  : isDailyDivided && soroushInfo.usedEnteredSalary
+                                    ? 99
+                                    : periodDays
+                              }
+                              step={
+                                !isSpecialContract &&
+                                isDailyDivided &&
+                                soroushInfo.usedEnteredSalary
+                                  ? '0.01'
+                                  : '1'
+                              }
+                              disabled={!canEnterSalaries || isWorkDaysLocked}
+                              aria-label={`روز کارکرد ${emp.fullName}`}
+                              value={displayedWorkingDays}
+                              onChange={(e) =>
+                                updateField(
+                                  emp.id,
+                                  'workingDays',
+                                  Math.max(
+                                    0,
+                                    Math.min(periodDays, Number(e.target.value) || 0)
+                                  )
+                                )
+                              }
+                              className="w-14 px-1.5 py-1 text-xs border border-slate-200 rounded bg-white disabled:bg-slate-50 disabled:text-slate-700 disabled:font-semibold font-mono-num tabular-nums focus:outline-none focus:ring-2 focus:ring-teal-600/20 focus:border-teal-600"
+                            />
+                            <div className="text-[10px] text-slate-500 font-mono-num tabular-nums mt-0.5">
+                              {!hasWorkDays
+                                ? 'موثر: ۰'
+                                : isSpecialContract && specialWork?.hasValidCalculation
+                                  ? `رند تقسیم · موثر: ${toPersianDigits(slip.effectiveDays)}`
+                                  : isSoroush
+                                    ? `کامل · موثر: ${toPersianDigits(slip.effectiveDays)}`
+                                    : `موثر: ${toPersianDigits(slip.effectiveDays)}`}
+                            </div>
+                          </td>
+
+                          <td className="py-2 px-1.5 whitespace-nowrap">
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="number"
+                                min={0}
+                                step={0.5}
+                                disabled={!canEnterSalaries}
+                                aria-label={`ساعت اضافه‌کاری ${emp.fullName}`}
+                                value={ts.overtimeHours}
+                                onChange={(e) =>
+                                  updateField(
+                                    emp.id,
+                                    'overtimeHours',
+                                    Math.max(0, Number(e.target.value) || 0)
+                                  )
+                                }
+                                className="w-14 px-1.5 py-1 text-xs border border-slate-200 rounded bg-white disabled:bg-slate-50 disabled:text-slate-500 font-mono-num tabular-nums focus:outline-none focus:ring-2 focus:ring-teal-600/20 focus:border-teal-600"
+                              />
+                              <span className="text-xs font-semibold text-teal-800 font-mono-num tabular-nums">
+                                {formatMoney(slip.overtimePay)}
+                              </span>
+                            </div>
+                            <div
+                              className="text-[10px] text-slate-500 font-mono-num tabular-nums mt-0.5"
+                              title={OVERTIME_BASE_MODE_LABELS[overtimeMode]}
+                            >
+                              مبنای اضافه‌کار: {formatMoney(slip.overtimeBaseAmount)}
+                            </div>
+                          </td>
+
                           <td className="py-2 px-1.5 whitespace-nowrap">
                             {isSpecialContract ? (
                               row5Total > 0 ? (
@@ -570,50 +644,6 @@ export const PayrollDataPage: React.FC<PayrollDataPageProps> = ({
                             )}
                           </td>
 
-                          <td className="py-2 px-1 whitespace-nowrap">
-                            <input
-                              type="number"
-                              min={0}
-                              max={
-                                isSpecialContract && specialWork?.hasValidCalculation
-                                  ? Math.max(99, specialWork.roundedWorkingDays)
-                                  : isDailyDivided && soroushInfo.usedEnteredSalary
-                                    ? 99
-                                    : periodDays
-                              }
-                              step={
-                                !isSpecialContract &&
-                                isDailyDivided &&
-                                soroushInfo.usedEnteredSalary
-                                  ? '0.01'
-                                  : '1'
-                              }
-                              disabled={!canEnterSalaries || isWorkDaysLocked}
-                              aria-label={`روز کارکرد ${emp.fullName}`}
-                              value={displayedWorkingDays}
-                              onChange={(e) =>
-                                updateField(
-                                  emp.id,
-                                  'workingDays',
-                                  Math.max(
-                                    0,
-                                    Math.min(periodDays, Number(e.target.value) || 0)
-                                  )
-                                )
-                              }
-                              className="w-14 px-1.5 py-1 text-xs border border-slate-200 rounded bg-white disabled:bg-slate-50 disabled:text-slate-700 disabled:font-semibold font-mono-num tabular-nums focus:outline-none focus:ring-2 focus:ring-teal-600/20 focus:border-teal-600"
-                            />
-                            <div className="text-[10px] text-slate-500 font-mono-num tabular-nums mt-0.5">
-                              {!hasWorkDays
-                                ? 'موثر: ۰'
-                                : isSpecialContract && specialWork?.hasValidCalculation
-                                  ? `رند تقسیم · موثر: ${toPersianDigits(slip.effectiveDays)}`
-                                  : isSoroush
-                                    ? `کامل · موثر: ${toPersianDigits(slip.effectiveDays)}`
-                                    : `موثر: ${toPersianDigits(slip.effectiveDays)}`}
-                            </div>
-                          </td>
-
                           <td className="py-2 px-1">
                             <input
                               type="number"
@@ -684,36 +714,6 @@ export const PayrollDataPage: React.FC<PayrollDataPageProps> = ({
                                   )}
                                 </>
                               )}
-                            </div>
-                          </td>
-
-                          <td className="py-2 px-1.5 whitespace-nowrap">
-                            <div className="flex items-center gap-1.5">
-                              <input
-                                type="number"
-                                min={0}
-                                step={0.5}
-                                disabled={!canEnterSalaries}
-                                aria-label={`ساعت اضافه‌کاری ${emp.fullName}`}
-                                value={ts.overtimeHours}
-                                onChange={(e) =>
-                                  updateField(
-                                    emp.id,
-                                    'overtimeHours',
-                                    Math.max(0, Number(e.target.value) || 0)
-                                  )
-                                }
-                                className="w-14 px-1.5 py-1 text-xs border border-slate-200 rounded bg-white disabled:bg-slate-50 disabled:text-slate-500 font-mono-num tabular-nums focus:outline-none focus:ring-2 focus:ring-teal-600/20 focus:border-teal-600"
-                              />
-                              <span className="text-xs font-semibold text-teal-800 font-mono-num tabular-nums">
-                                {formatMoney(slip.overtimePay)}
-                              </span>
-                            </div>
-                            <div
-                              className="text-[10px] text-slate-500 font-mono-num tabular-nums mt-0.5"
-                              title={OVERTIME_BASE_MODE_LABELS[overtimeMode]}
-                            >
-                              مبنای اضافه‌کار: {formatMoney(slip.overtimeBaseAmount)}
                             </div>
                           </td>
 

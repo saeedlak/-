@@ -2,11 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { INITIAL_SEED_STATE } from '../data/seedData';
 import {
+  buildDecreesXlsx,
   buildManualSalaryDetailedXlsx,
   buildRtlThreeColumnXlsx,
   buildSalaryTiersTableXlsx,
+  resolveDecreeExportFigures,
 } from './xlsxExport';
+import { resolveEmployeeDecreeWorkDayRate } from './payroll';
 import {
+  importDecreesFromRows,
   importManualSalary2FromRows,
   importManualTiersFromRows,
   importPayrollAmountsFromRows,
@@ -163,7 +167,7 @@ test('14-column detailed Excel export round-trips cleanly back through importMan
   assert.equal(res.matchedRows[0].commuteAllowance, 850_000);
 });
 
-test('buildEmployeesXlsx and importEmployeesFromRows round-trip exact 21 columns (updating existing and creating new employees)', async () => {
+test('buildEmployeesXlsx and importEmployeesFromRows round-trip exact 22 columns (updating existing and creating new employees)', async () => {
   const { buildEmployeesXlsx } = await import('./xlsxExport');
   const { importEmployeesFromRows } = await import('./xlsxImport');
 
@@ -186,6 +190,7 @@ test('buildEmployeesXlsx and importEmployeesFromRows round-trip exact 21 columns
     'کد پستی',
     'تلفن منزل',
     'تلفن همراه',
+    'نام بانک',
     'شماره حساب',
     'محل خدمت',
     'مرکز محل خدمت',
@@ -216,6 +221,7 @@ test('buildEmployeesXlsx and importEmployeesFromRows round-trip exact 21 columns
   newRow[modifiedRows[0].indexOf('کد پستی')] = '8164712345';
   newRow[modifiedRows[0].indexOf('تلفن منزل')] = '031-36241100';
   newRow[modifiedRows[0].indexOf('تلفن همراه')] = '09131112233';
+  newRow[modifiedRows[0].indexOf('نام بانک')] = 'بانک ملت';
   newRow[modifiedRows[0].indexOf('شماره حساب')] = 'IR990000109900001099';
   newRow[modifiedRows[0].indexOf('محل خدمت')] = 'تولید صدا';
   newRow[modifiedRows[0].indexOf('مرکز محل خدمت')] = 'اصفهان';
@@ -249,6 +255,8 @@ test('buildEmployeesXlsx and importEmployeesFromRows round-trip exact 21 columns
   assert.equal(created.postalCode, '8164712345');
   assert.equal(created.homePhone, '031-36241100');
   assert.equal(created.mobileNumber, '09131112233');
+  assert.equal(created.bankName, 'بانک ملت');
+  assert.equal(created.bankAccount, 'IR990000109900001099');
   assert.equal(created.workLocation, 'تولید صدا');
   assert.equal(created.serviceProvince, 'اصفهان');
   assert.equal(created.jobTitle, 'تهیه‌کننده');
@@ -411,7 +419,7 @@ test('custom معاونت tier columns round-trip through buildSalaryTiersTableX
   assert.equal(imported.updatedEmployees[0].baseMonthlySalary, 24_000_000);
 });
 
-test('11-column input sheet round-trips نوع قرارداد alongside core employee input fields', async () => {
+test('12-column input sheet round-trips نوع قرارداد alongside core employee input fields', async () => {
   const {
     buildCustomEmployeesXlsx,
     EMPLOYEE_INPUT_EXPORT_FIELD_KEYS,
@@ -603,6 +611,98 @@ test('importPayslipsFromRows round-trips both single formal payslip and multi-pe
   const ts9 = batchRes.timesheetsToUpsert.find((t) => t.periodKey === '1405-09');
   assert.equal(ts8?.overtimeHours, 12);
   assert.equal(ts9?.overtimeHours, 19);
+});
+
+test('decree XLSX export/import round-trip preserves effective values and applies edits', async () => {
+  const periodDays = 30;
+  const activeEmployees = INITIAL_SEED_STATE.employees.filter((e) => e.isActive);
+  assert.ok(activeEmployees.length >= 2);
+
+  const bytes = buildDecreesXlsx(INITIAL_SEED_STATE.employees, periodDays, {
+    includeRowIndex: true,
+  });
+  const rows = await parseXlsxWorkbookRows(bytes);
+  assert.deepEqual(rows[0].slice(1, 7), [
+    'شماره کارمندی',
+    'نام و نام خانوادگی',
+    'مبلغ',
+    'محاسبه حقوق روزانه',
+    'سنوات',
+    'محاسبه مبنای کارکرد',
+  ]);
+
+  // 1) رَوند کامل بدون تغییر: مقادیر مؤثر (دستی/خودکار) بعد از ورود حفظ می‌شوند.
+  const roundTrip = importDecreesFromRows(
+    rows,
+    INITIAL_SEED_STATE.employees,
+    periodDays
+  );
+  assert.equal(roundTrip.matchedCount, activeEmployees.length);
+  for (const emp of activeEmployees) {
+    const update = roundTrip.updates.find((u) => u.employeeId === emp.id);
+    assert.ok(update, `update missing for ${emp.fullName}`);
+    const after = resolveEmployeeDecreeWorkDayRate(
+      {
+        baseMonthlySalary: update.baseMonthlySalary,
+        contractBaseSalary: update.baseMonthlySalary,
+        dailySeniority: update.dailySeniority,
+        seniorityAllowance: update.seniorityAllowance,
+        dailyFee: update.dailyFee,
+        manualOneDayPay: update.manualOneDayPay,
+        employmentType: emp.employmentType,
+        decreeRegistered: true,
+      },
+      periodDays
+    );
+    const before = resolveDecreeExportFigures(emp, periodDays);
+    assert.equal(update.baseMonthlySalary, before.base);
+    assert.equal(update.dailySeniority, before.dailySeniority);
+    assert.equal(Math.round(after.oneDayRate), before.dailyPay);
+    assert.equal(Math.round(after.calculatedOneDayRate), before.workBasis);
+  }
+
+  // 2) ویرایش مبلغ، حقوق روزانه، سنوات و مبنای کارکرد از داخل اکسل اعمال می‌شود.
+  const editRows = rows.map((r) => [...r]);
+  const target = activeEmployees[0];
+  const targetRowIdx = editRows.findIndex(
+    (r, i) => i > 0 && (r[1] ?? '').trim() === String(target.personnelCode).trim()
+  );
+  assert.ok(targetRowIdx > 0, 'target row not found by personnel code');
+  editRows[targetRowIdx][3] = '20000000';
+  editRows[targetRowIdx][4] = '900000';
+  editRows[targetRowIdx][5] = '40000';
+  editRows[targetRowIdx][6] = '700000';
+
+  const editRes = importDecreesFromRows(
+    editRows,
+    INITIAL_SEED_STATE.employees,
+    periodDays
+  );
+  const edited = editRes.updates.find((u) => u.employeeId === target.id);
+  assert.ok(edited);
+  assert.equal(edited.baseMonthlySalary, 20_000_000);
+  assert.equal(edited.dailySeniority, 40_000);
+  assert.equal(edited.seniorityAllowance, 40_000 * periodDays);
+  assert.equal(edited.dailyFee, 700_000);
+  assert.equal(edited.manualOneDayPay, 900_000);
+
+  // 3) ردیف بدون تطبیق گزارش می‌شود.
+  editRows.push([
+    '',
+    '999999',
+    'کارمند ناشناس تستی',
+    '1000000',
+    '500000',
+    '1000',
+    '400000',
+  ]);
+  const res3 = importDecreesFromRows(
+    editRows,
+    INITIAL_SEED_STATE.employees,
+    periodDays
+  );
+  assert.ok(res3.notFoundNames.includes('کارمند ناشناس تستی'));
+  assert.ok(res3.skippedRowCount >= 1);
 });
 
 
