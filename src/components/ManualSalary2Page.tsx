@@ -1062,7 +1062,16 @@ export const ManualSalary2Page: React.FC<ManualSalary2PageProps> = ({
   ) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || !canEnterManualSalary2) return;
+    if (!file) return;
+    if (!canEnterManualSalary2) {
+      setImportStatus({
+        type: 'error',
+        message:
+          'ورود فایل مجاز نیست: مجوز «پرداخت حقوق دستی ۲» ندارید یا دوره مالی جاری قفل است.',
+      });
+      window.setTimeout(() => setImportStatus(null), 6000);
+      return;
+    }
 
     try {
       const rows = await parseSpreadsheetFile(file);
@@ -1074,8 +1083,11 @@ export const ManualSalary2Page: React.FC<ManualSalary2PageProps> = ({
       if (result.matchedCount === 0) {
         setImportStatus({
           type: 'error',
-          message:
-            'هیچ ردیف معتبری در فایل اکسل یافت نشد. فرمت پیش‌فرض ورودی: ردیف | نام | نام خانوادگی | مبلغ | محل خدمت',
+          message: result.skippedCount > 0
+            ? `${toPersianDigits(
+                result.skippedCount
+              )} ردیف از فایل خوانده شد اما هیچ‌کدام با پرسنل تطابق نیافت. نام و نام خانوادگی باید دقیقاً مثل پرونده پرسنل باشد و مبلغ باید عددی باشد. فرمت استاندارد: ردیف | نام | نام خانوادگی | مبلغ | محل خدمت — برای اطمینان از دکمه «خروجی مدل پیش‌فرض ۵ ستونی (.xlsx)» نمونه بگیرید.`
+            : 'هیچ ردیف معتبری در فایل اکسل یافت نشد. فرمت پیش‌فرض ورودی: ردیف | نام | نام خانوادگی | مبلغ | محل خدمت',
         });
         return;
       }
@@ -1169,7 +1181,7 @@ export const ManualSalary2Page: React.FC<ManualSalary2PageProps> = ({
         >
           <Lock className="w-4 h-4 text-amber-700 shrink-0" aria-hidden="true" />
           <span>
-            حساب کاربری فعلی فقط مجوز مشاهده جدول پرداخت حقوق دستی ۲ را دارد. برای ویرایش مبالغ یا ورود فایل اکسل، از مدیر سیستم دسترسی «پرداخت حقوق دستی ۲» را دریافت کنید.
+            ورود فایل اکسل و ویرایش مبالغ غیرفعال است: یا حساب کاربری فعلی فقط مجوز مشاهده جدول پرداخت حقوق دستی ۲ را دارد یا دوره مالی جاری قفل است. در صورت نیاز، از مدیر سیستم دسترسی «پرداخت حقوق دستی ۲» را بگیرید یا قفل دوره را بردارید.
           </span>
         </div>
       )}

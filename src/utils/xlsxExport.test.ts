@@ -8,10 +8,12 @@ import {
   calculatePayrollReport,
   formatPeriodKey,
   isOfficialOrRetiredContract,
+  resolveEmployeeNameParts,
 } from './payroll';
 import {
   buildBatchPayslipsXlsx,
   buildEmployeePayslipXlsx,
+  buildManualSalary2TableXlsx,
   buildManualSalaryCustomXlsx,
   buildManualSalaryDefaultImportXlsx,
   buildManualSalaryDetailedXlsx,
@@ -966,3 +968,144 @@ test('buildBatchPayslipsXlsx generates valid RTL OOXML workbook with دوره co
   assert.equal(parsed.length, report.payslips.length + 2); // header + rows + totals
 });
 
+
+test('every پرداخت حقوق دستی ۲ export format round-trips through importManualSalary2FromRows (ورود و خروج یکی)', async () => {
+  const emps = INITIAL_SEED_STATE.employees;
+
+  // 1) «خروجی مدل پیش‌فرض ۵ ستونی» (the exact import template)
+  const defaultBytes = buildManualSalaryDefaultImportXlsx(
+    emps.map((e) => {
+      const { firstName, lastName } = resolveEmployeeNameParts(e);
+      return { firstName, lastName, amount: 20_000_000, unitType: 'خبر' };
+    })
+  );
+  const defaultRes = importManualSalary2FromRows(
+    await parseXlsxWorkbookRows(defaultBytes),
+    emps,
+    'override'
+  );
+  assert.equal(defaultRes.matchedCount, emps.length);
+  assert.equal(defaultRes.skippedCount, 0);
+
+  // 2) «خروجی اکسل جدولی» (8 columns + جمع کل totals row)
+  const entries: Record<
+    string,
+    { amount: number; mode: 'override'; unitType: string; description: string }
+  > = {};
+  for (const e of emps) {
+    entries[e.id] = {
+      amount: 11_000_000,
+      mode: 'override',
+      unitType: 'سیما',
+      description: 'تست',
+    };
+  }
+  const tableRes = importManualSalary2FromRows(
+    await parseXlsxWorkbookRows(buildManualSalary2TableXlsx(emps, entries)),
+    emps,
+    'override'
+  );
+  assert.equal(tableRes.matchedCount, emps.length);
+  assert.equal(tableRes.skippedCount, 0);
+
+  // 3) «خروجی جامع ۱۴ ستونی»
+  const detailEmp = emps[1];
+  const detailParts = resolveEmployeeNameParts(detailEmp);
+  const detailedRes = importManualSalary2FromRows(
+    await parseXlsxWorkbookRows(
+      buildManualSalaryDetailedXlsx([
+        {
+          firstName: detailParts.firstName,
+          lastName: detailParts.lastName,
+          contractClause: 'ماده ۲۸',
+          nationalIdOrPassport: detailEmp.nationalId,
+          jobTitle: 'کارشناس',
+          hazardPay: 900_000,
+          nonCalloutPay: 400_000,
+          totalPaid: 21_000_000,
+          hireDate: '1400/02/01',
+          terminationDate: '',
+          description: 'شرح',
+          secondSalaryBonus: 1_500_000,
+          deduction1: 250_000,
+          commuteAllowance: 850_000,
+        },
+      ])
+    ),
+    emps,
+    'additional'
+  );
+  assert.equal(detailedRes.matchedCount, 1);
+  assert.equal(detailedRes.matchedRows[0].amount, 21_000_000);
+
+  // 4) 4-column import model
+  const modelRes = importManualSalary2FromRows(
+    await parseXlsxWorkbookRows(
+      buildManualSalaryImportModelXlsx([
+        {
+          lastNameOrFullName: resolveEmployeeNameParts(emps[0]).lastName,
+          amount: 12_500_000,
+          unitType: 'خبر',
+        },
+        {
+          lastNameOrFullName: resolveEmployeeNameParts(emps[2]).lastName,
+          amount: 6_000_000,
+          unitType: 'فضای مجازی',
+        },
+      ])
+    ),
+    emps,
+    'additional'
+  );
+  assert.equal(modelRes.matchedCount, 2);
+
+  // 5) «گزارش‌ساز اکسل دلخواه» with name + amount columns
+  const customRes = importManualSalary2FromRows(
+    await parseXlsxWorkbookRows(
+      buildManualSalaryCustomXlsx(
+        emps.map((e) => {
+          const { firstName, lastName } = resolveEmployeeNameParts(e);
+          return {
+            employeeId: e.id,
+            personnelCode: e.personnelCode,
+            firstName,
+            lastName,
+            fullName: e.fullName,
+            nationalId: e.nationalId,
+            contractLabel: 'ماده ۲۸',
+            department: e.department,
+            unitType: 'خبر',
+            jobTitle: e.jobTitle,
+            bankName: e.bankName ?? '',
+            bankAccount: e.bankAccount ?? '',
+            baseMonthlySalary: e.baseMonthlySalary,
+            amount: 9_000_000,
+            modeLabel: 'جایگزین فیش ماه',
+            hazardPay: 0,
+            nonCalloutPay: 0,
+            secondSalaryBonus: 0,
+            deduction1: 0,
+            commuteAllowance: 0,
+            hireDate: e.hireDate,
+            terminationDate: '',
+            description: 'سفارشی',
+          };
+        }),
+        [
+          'personnelCode',
+          'firstName',
+          'lastName',
+          'amount',
+          'modeLabel',
+          'unitType',
+          'description',
+        ],
+        { includeRowIndex: true, sheetName: 'CustomReport' }
+      )
+    ),
+    emps,
+    'override'
+  );
+  assert.equal(customRes.matchedCount, emps.length);
+  assert.equal(customRes.skippedCount, 0);
+});

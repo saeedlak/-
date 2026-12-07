@@ -720,7 +720,24 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({
   };
 
   const handleExportEmployeesExcel = () => {
-    downloadEmployeesXlsx(employees, 'employees-profiles-rtl.xlsx');
+    try {
+      downloadEmployeesXlsx(employees, 'employees-profiles-rtl.xlsx');
+      setExcelImportStatus({
+        type: 'success',
+        message: `فایل اکسل پرسنل (${toPersianDigits(
+          employees.length
+        )} نفر) ساخته شد و دانلود آغاز شد. اگر فایلی دانلود نشد، پنل پیش‌نمایش دانلود را مسدود کرده است؛ نسخه EXE/HTML را در ویندوز امتحان کنید.`,
+      });
+      window.setTimeout(() => setExcelImportStatus(null), 8000);
+    } catch (err) {
+      setExcelImportStatus({
+        type: 'error',
+        message: `خطا در ساخت خروجی اکسل: ${
+          err instanceof Error ? err.message : 'خطای ناشناخته'
+        }`,
+      });
+      window.setTimeout(() => setExcelImportStatus(null), 10000);
+    }
   };
 
   const customExportSourceEmployees = useMemo(() => {
@@ -767,18 +784,43 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({
 
   const handleExportCustomExcel = () => {
     if (customExportKeys.length === 0 || customExportSourceEmployees.length === 0) {
+      setExcelImportStatus({
+        type: 'error',
+        message:
+          'برای خروجی گزارش‌ساز، ابتدا حداقل یک ستون و یک کارمند انتخاب کنید.',
+      });
+      window.setTimeout(() => setExcelImportStatus(null), 6000);
       return;
     }
-    downloadCustomEmployeesXlsx(
-      customExportSourceEmployees,
-      customExportKeys,
-      'employees-custom-report-rtl.xlsx',
-      {
-        includeRowIndex: customExportIncludeRowIndex,
-        sheetName: 'CustomReport',
-        periodKey,
-      }
-    );
+    try {
+      downloadCustomEmployeesXlsx(
+        customExportSourceEmployees,
+        customExportKeys,
+        'employees-custom-report-rtl.xlsx',
+        {
+          includeRowIndex: customExportIncludeRowIndex,
+          sheetName: 'CustomReport',
+          periodKey,
+        }
+      );
+      setExcelImportStatus({
+        type: 'success',
+        message: `فایل گزارش‌ساز با ${toPersianDigits(
+          customExportKeys.length
+        )} ستون و ${toPersianDigits(
+          customExportSourceEmployees.length
+        )} کارمند ساخته شد و دانلود آغاز شد. اگر فایلی دانلود نشد، پنل پیش‌نمایش دانلود را مسدود کرده است؛ نسخه EXE/HTML را در ویندوز امتحان کنید.`,
+      });
+      window.setTimeout(() => setExcelImportStatus(null), 8000);
+    } catch (err) {
+      setExcelImportStatus({
+        type: 'error',
+        message: `خطا در ساخت گزارش‌ساز اکسل: ${
+          err instanceof Error ? err.message : 'خطای ناشناخته'
+        }`,
+      });
+      window.setTimeout(() => setExcelImportStatus(null), 10000);
+    }
   };
 
   const handleImportEmployeesExcel = async (
